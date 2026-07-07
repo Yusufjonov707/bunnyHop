@@ -12,8 +12,9 @@
   html,body{height:100%;margin:0;overflow:hidden;background:#241a36;
     font-family:"Stratum2","Arial Narrow",Arial,Helvetica,sans-serif;user-select:none}
   canvas{display:block;width:100vw;height:100vh;cursor:none}
+  #vm{position:fixed;inset:0;pointer-events:none;z-index:1}
   .hud{position:fixed;color:var(--ink);text-transform:uppercase;letter-spacing:.14em;
-    text-shadow:0 1px 3px rgba(0,0,0,.55);pointer-events:none}
+    text-shadow:0 1px 3px rgba(0,0,0,.55);pointer-events:none;z-index:2}
   #stats{top:14px;left:16px;font-size:13px;font-weight:700;line-height:1.9}
   #stats b{color:var(--orange);font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:.05em}
   #speed{bottom:34px;left:50%;transform:translateX(-50%);text-align:center}
@@ -21,7 +22,7 @@
   #speed .u{font-size:11px;opacity:.75;margin-top:-4px}
   #tip{bottom:12px;left:16px;font-size:11px;opacity:.65;font-weight:700}
   #overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-    background:rgba(10,12,14,.45);backdrop-filter:blur(2px)}
+    background:rgba(10,12,14,.45);backdrop-filter:blur(2px);z-index:3}
   #panel{background:var(--panel);border:1px solid rgba(255,255,255,.12);border-top:3px solid var(--orange);
     padding:34px 44px 30px;max-width:420px;color:var(--ink)}
   #panel h1{margin:0;font-size:34px;font-weight:900;text-transform:lowercase;letter-spacing:.02em}
@@ -39,6 +40,7 @@
 </style>
 
 <canvas id="cv"></canvas>
+<canvas id="vm"></canvas>
 <div class="hud" id="stats">PLATFORM <b id="plat">0</b><br>BEST <b id="best">0</b></div>
 <div class="hud" id="speed"><div class="n" id="vel">0</div><div class="u">velocity u/s</div></div>
 <div class="hud" id="tip">hold SPACE · in air hold A+turn left / D+turn right · don't hold W in air</div>
@@ -56,6 +58,11 @@
   </div>
 </div>
 
+<script src="js/three.min.js"></script>
+<script src="js/GLTFLoader.js"></script>
+<script src="js/OBJLoader.js"></script>
+<script src="js/models.js"></script>
+<script src="js/viewmodel.js"></script>
 <script>
 'use strict';
 // ---------- CS movement constants (source units) ----------
@@ -64,8 +71,14 @@ const TICK=1/128, GRAV=800, JUMP=301.993, MAXSPEED=250, ACCEL=5.5,
 const SENS=0.0022, FOV=Math.PI/2;
 
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+// real 3D viewmodel (vice gloves + karambit) on a transparent WebGL overlay;
+// falls back to the old hand-drawn 2D hands if WebGL/models fail
+let VM=null;
+try{VM=initViewmodel(document.getElementById('vm'));}
+catch(e){document.getElementById('vm').remove();}
 let W=0,H=0,FOCAL=0;
-function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;FOCAL=(W/2)/Math.tan(FOV/2);}
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight;FOCAL=(W/2)/Math.tan(FOV/2);
+  if(VM)VM.resize(W,H);}
 addEventListener('resize',resize);resize();
 
 // ---------- state ----------
@@ -119,6 +132,7 @@ function start(){
   }catch(e){}
 }
 cv.addEventListener('click',start);
+if(location.search.indexOf('vmdebug')>=0)setPlaying(true); // headless screenshot hook
 document.getElementById('overlay').addEventListener('click',start);
 document.addEventListener('pointerlockchange',()=>{
   if(document.pointerLockElement!==cv&&playing)setPlaying(false); // lock lost -> pause
@@ -283,7 +297,14 @@ function render(){
         fogMix([58,108,224],d));
     }
   }
-  drawHands(performance.now());
+  const t=performance.now();
+  if(VM&&VM.isReady()){
+    swayX*=.9;swayY*=.9;
+    const vv=Math.hypot(P.vx,P.vy),
+          bob=P.ground?Math.sin(t/130)*Math.min(9,vv*.025):0,
+          drop=Math.max(-14,Math.min(22,-P.vz*.03));
+    VM.update({t,swayX,swayY,bob,drop});
+  }else drawHands(t);
   // crosshair (CS2 default-ish)
   ctx.strokeStyle='rgba(80,255,80,.95)';ctx.lineWidth=2;
   const cxx=W/2,cyy=H/2,gap=5,len=8;
