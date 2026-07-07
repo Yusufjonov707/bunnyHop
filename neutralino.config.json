@@ -1,0 +1,35 @@
+{
+  "applicationId": "com.bhop.endless",
+  "version": "1.0.0",
+  "defaultMode": "window",
+  "port": 0,
+  "documentRoot": "/resources/",
+  "url": "/",
+  "enableServer": true,
+  "enableNativeAPI": false,
+  "logging": {
+    "enabled": false,
+    "writeToLogFile": false
+  },
+  "modes": {
+    "window": {
+      "title": "bhop_endless",
+      "width": 1280,
+      "height": 720,
+      "center": true,
+      "fullScreen": false,
+      "icon": "/resources/icons/appIcon.png",
+      "enableInspector": false,
+      "maximize": true,
+      "resizable": true,
+      "exitProcessOnClose": true
+    }
+  },
+  "cli": {
+    "binaryName": "bhop_endless",
+    "resourcesPath": "/resources/",
+    "extensionsPath": "/extensions/",
+    "binaryVersion": "6.8.0",
+    "clientVersion": "6.8.0"
+  }
+}
