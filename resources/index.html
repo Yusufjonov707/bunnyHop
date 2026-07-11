@@ -201,7 +201,7 @@ function tick(){
   const oz=P.z;
   P.x+=P.vx*TICK;P.y+=P.vy*TICK;P.z+=P.vz*TICK;
 
-  // landing / edge check (ponytail: no side collision — clipping a wall just means you fall)
+  // landing / edge check (side collision resolved separately below)
   let on=null;
   for(const q of plats){
     if(Math.abs(P.x-q.x)>q.w/2+RADIUS||Math.abs(P.y-q.y)>q.l/2+RADIUS)continue;
@@ -217,6 +217,25 @@ function tick(){
         document.getElementById('best').textContent=best;}
     }
   }else if(P.ground){P.ground=false;} // walked off the edge
+
+  // side collision: below a platform top you can't pass through the box —
+  // push out along the shallower axis and slide along the wall while falling
+  for(const q of plats){
+    if(P.z>=q.top||P.z<q.top-900)continue;
+    const dx=P.x-q.x, dy=P.y-q.y,
+          px=q.w/2+RADIUS-Math.abs(dx),
+          py=q.l/2+RADIUS-Math.abs(dy);
+    if(px<=0||py<=0)continue;
+    if(px<py){
+      const s=dx<0?-1:1;
+      P.x=q.x+s*(q.w/2+RADIUS);
+      if(P.vx*s<0)P.vx=0;
+    }else{
+      const s=dy<0?-1:1;
+      P.y=q.y+s*(q.l/2+RADIUS);
+      if(P.vy*s<0)P.vy=0;
+    }
+  }
 
   // extend course / prune behind
   while(plats[plats.length-6].y<P.y+800)genPlat();
@@ -302,7 +321,7 @@ function render(){
     swayX*=.9;swayY*=.9;
     const vv=Math.hypot(P.vx,P.vy),
           bob=P.ground?Math.sin(t/130)*Math.min(9,vv*.025):0,
-          drop=Math.max(-14,Math.min(22,-P.vz*.03));
+          drop=Math.max(-8,Math.min(12,-P.vz*.02));
     VM.update({t,swayX,swayY,bob,drop});
   }else drawHands(t);
   // crosshair (CS2 default-ish)

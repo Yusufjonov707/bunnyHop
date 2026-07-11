@@ -1,131 +1,192 @@
 'use strict';
-// WebGL viewmodel overlay: CS:GO sport-glove right hand + karambit in reverse grip.
-// Rendered on its own transparent canvas above the 2D game renderer.
-function initViewmodel(canvas){
-  const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
-  renderer.outputEncoding=THREE.sRGBEncoding;
-  renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
-  const scene=new THREE.Scene();
-  const cam=new THREE.PerspectiveCamera(55,1,0.01,20);
+// ============================================================
+// WebGL viewmodel: CS:GO karambit fade + sport gloves (FBX)
+// Rendered on a transparent canvas above the 2D game.
+//
+// TUNING SYSTEM (simplified):
+//   POS     — screen position [right, up, into-screen]
+//   ORIENT  — model rotation as Euler YXZ [pitch, yaw, roll] in radians
+//   SCALE   — size multiplier (on top of forearm normalization)
+//
+// Override at runtime: window.VM_TUNE = { POS:[...], ORIENT:[...], ... }
+// ============================================================
+function initViewmodel(canvas) {
+  // --- renderer & scene ---
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 
-  // lighting tuned to the map's magenta-purple haze
-  scene.add(new THREE.HemisphereLight(0xd9c4f0,0x2a1636,1.15));
-  const key=new THREE.DirectionalLight(0xfff0dd,1.25);key.position.set(-1.5,2,1.2);scene.add(key);
-  const rim=new THREE.DirectionalLight(0xff82f5,1.0);rim.position.set(0.6,0.4,-2);scene.add(rim);
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(50, 1, 0.01, 20);
 
-  // rig: screen placement > armPivot: arm orientation (hand bone sits at pivot origin)
-  const rig=new THREE.Group();scene.add(rig);
-  const armPivot=new THREE.Group();rig.add(armPivot);
-  const diag={bones:[],meshes:[]};
-  let ready=false;
+  // --- lighting (map's magenta-purple haze) ---
+  scene.add(new THREE.HemisphereLight(0xd9c4f0, 0x2a1636, 1.15));
+  const key = new THREE.DirectionalLight(0xfff0dd, 1.25);
+  key.position.set(-1.5, 2, 1.2);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0xff82f5, 1.0);
+  rim.position.set(0.6, 0.4, -2);
+  scene.add(rim);
 
-  // --- tuning constants (found by screenshot iteration; window.VM_TUNE overrides for the test page) ---
-  const T=Object.assign({
-    RIG_POS:[0.30,-0.30,-0.78],           // bottom-right of view
-    ARM_DIR:[0.30,0.42,-0.86],            // forearm points forward into the screen, slightly up-left
-    ARM_ROLL:-1.0,                        // roll about forearm axis: back of the glove faces camera
-    HAND_SCALE:2.7,                       // world scale of the arm
-    KNIFE_WORLD:0.34,                     // knife length in world units
-    KNIFE_POS:[-1.5,0.6,0.8],             // grip point in hand-bone units
-    KNIFE_ROT:[1.35,0.25,2.9]             // handle through the fist, blade out the right, tip drooping
-  },window.VM_TUNE||{});
-  const RIG_POS=T.RIG_POS,ARM_DIR=T.ARM_DIR,ARM_ROLL=T.ARM_ROLL,HAND_SCALE=T.HAND_SCALE,
-        KNIFE_WORLD=T.KNIFE_WORLD,KNIFE_POS=T.KNIFE_POS,KNIFE_ROT=T.KNIFE_ROT;
+  // --- rig hierarchy ---
+  // rig  (moves with sway/bob/drop — screen-space)
+  //  └ holder  (base orientation + scale — static pose of the model)
+  //     └ root (FBX scene graph, centered on right hand)
+  const rig = new THREE.Group();
+  scene.add(rig);
 
-  // --- karambit (OBJ + png texture) ---
-  const knifeTex=new THREE.TextureLoader().load(MODELS.karambitPNG);
-  knifeTex.encoding=THREE.sRGBEncoding;knifeTex.flipY=true;
-  const knifeMat=new THREE.MeshStandardMaterial({map:knifeTex,metalness:0.55,roughness:0.38});
-  const knife=new THREE.OBJLoader().parse(atob(MODELS.karambitOBJ));
-  knife.traverse(o=>{if(o.isMesh){o.material=knifeMat;o.frustumCulled=false;}});
-  let knifeNative=1;
-  const wrap=new THREE.Group();
-  {
-    const bb=new THREE.Box3().setFromObject(knife),sz=new THREE.Vector3();bb.getSize(sz);
-    const c=new THREE.Vector3();bb.getCenter(c);
-    knife.position.sub(c); // center it so rotation pivots make sense
-    knifeNative=Math.max(sz.x,sz.y,sz.z);
-    wrap.add(knife);
+  const diag = { bones: [], meshes: [] };
+  let ready = false;
+
+  // ============================================================
+  // TUNING CONSTANTS — the ONLY place you need to touch
+  // ============================================================
+  const T = Object.assign({
+    // Screen position of the rig:
+    //   [0] X : positive → right       (try 0.10 – 0.20)
+    //   [1] Y : positive → up          (try -0.30 – -0.50)
+    //   [2] Z : negative → into screen (try -0.55 – -0.80)
+    POS: [0.12, -0.30, -0.60],
+
+    // Model orientation — Euler angles (radians), applied in YXZ order.
+    // This is the SINGLE rotation that controls how the hands face.
+    //   [0] pitch (X) : positive → tilt fingers downward
+    //   [1] yaw   (Y) : positive → turn model leftward
+    //   [2] roll  (Z) : positive → counter-clockwise tilt
+    ORIENT: [0.00, Math.PI, 0.00],
+
+    // Scale multiplier (normalized by forearm bone length)
+    SCALE: 2.5,
+
+    // Which duplicate knife mesh to show (0 or 1)
+    KNIFE: 1,
+  }, window.VM_TUNE || {});
+
+  // --- textures ---
+  function b64Tex(b64) {
+    const t = new THREE.TextureLoader().load('data:image/png;base64,' + b64);
+    t.encoding = THREE.sRGBEncoding;
+    t.flipY = true;
+    return t;
+  }
+  const texGloveL = b64Tex(MODELS.gloveLeftPNG);
+  const texGloveR = b64Tex(MODELS.gloveRightPNG);
+
+  function fadeTex() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d');
+    const lg = g.createLinearGradient(0, 256, 256, 0);
+    lg.addColorStop(0, '#2a1746');
+    lg.addColorStop(0.35, '#7b2d8b');
+    lg.addColorStop(0.6, '#e0417e');
+    lg.addColorStop(0.8, '#ff9a3d');
+    lg.addColorStop(1, '#ffd34d');
+    g.fillStyle = lg;
+    g.fillRect(0, 0, 256, 256);
+    const t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding;
+    return t;
   }
 
-  // --- gloves (skinned GLB) ---
-  new THREE.GLTFLoader().parse(b64ToBuf(MODELS.gloveGLB),'',g=>{
-    const root=g.scene;
-    const bones={};
-    root.traverse(o=>{
-      if(o.isBone){bones[o.name]=o;diag.bones.push(o.name);}
-      if(o.isMesh){
-        diag.meshes.push(o.name+' / '+(o.material&&o.material.name));
-        o.frustumCulled=false;
-        if(o.material&&o.material.name==='Material.002')o.visible=false; // left glove off
+  // --- materials ---
+  const matKnife = new THREE.MeshStandardMaterial({ map: fadeTex(), metalness: 0.75, roughness: 0.25 });
+  const matGloveL = new THREE.MeshStandardMaterial({ map: texGloveL, metalness: 0.05, roughness: 0.85 });
+  const matGloveR = new THREE.MeshStandardMaterial({ map: texGloveR, metalness: 0.05, roughness: 0.85 });
+  const matSkin = new THREE.MeshStandardMaterial({ color: 0x9a6f52, metalness: 0, roughness: 0.9 });
+
+  function remap(m) {
+    const n = (m && m.name) || '';
+    if (n.indexOf('knife_karam') >= 0) return matKnife;
+    if (n === 'Material.005') return matGloveL;
+    if (n === 'Material.006') return matGloveR;
+    if (n.indexOf('bare_arm') >= 0) return matSkin;
+    return matSkin;
+  }
+
+  // --- load FBX (URL modifier prevents external texture fetches) ---
+  const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const mgr = new THREE.LoadingManager();
+  mgr.setURLModifier(() => PIXEL);
+
+  try {
+    const root = new THREE.FBXLoader(mgr).parse(b64ToBuf(MODELS.handsFBX), '');
+    const meshes = [];
+
+    root.traverse(o => {
+      if (o.isBone) diag.bones.push(o.name);
+      if (o.isMesh) {
+        meshes.push(o);
+        o.frustumCulled = false;
+        diag.meshes.push(o.name);
+        if (Array.isArray(o.material)) o.material = o.material.map(remap);
+        else o.material = remap(o.material);
       }
     });
-    const hand=bones['hand_R'],elbow=bones['arm_lower_R'];
-    if(!hand||!elbow){diag.error='hand_R/arm_lower_R bone not found';return;}
 
-    // curl fingers into a fist for the reverse grip
-    const curl=(n,a)=>{const b=bones[n];if(b)b.quaternion.multiply(
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1),a));};
-    for(const f of['index','middle','ring','pinky']){
-      curl('finger_'+f+'_0_R',0.55);curl('finger_'+f+'_1_R',0.85);curl('finger_'+f+'_2_R',0.55);
-    }
-    curl('finger_thumb_1_R',0.45);curl('finger_thumb_2_R',0.35);
+    // hide duplicate knife meshes
+    const knives = meshes.filter(m => /knife/i.test(m.name))
+      .sort((a, b) => a.name.length - b.name.length);
+    knives.forEach((k, i) => { k.visible = i === (T.KNIFE !== undefined ? T.KNIFE : 1); });
+
+    // find skeleton bones for centering + scale normalization
+    const glove = meshes.find(m => /glove/i.test(m.name));
+    if (!glove || !glove.skeleton) throw new Error('glove mesh/skeleton not found');
+    const findBone = n => glove.skeleton.bones.find(b => b.name === 'v_weaponBip01_' + n);
+    const handBone = findBone('R_Hand');
+    const elbowBone = findBone('R_Forearm');
+    if (!handBone || !elbowBone) throw new Error('R_Hand/R_Forearm bone not found');
 
     root.updateMatrixWorld(true);
-    const hp=new THREE.Vector3(),ep=new THREE.Vector3();
-    hand.getWorldPosition(hp);elbow.getWorldPosition(ep);
-    const forearm=hp.distanceTo(ep);
-    diag.hand=hp.toArray().map(v=>+v.toFixed(3));
-    diag.forearm=+forearm.toFixed(4);
+    const handPos = new THREE.Vector3();
+    const elbowPos = new THREE.Vector3();
+    handBone.getWorldPosition(handPos);
+    elbowBone.getWorldPosition(elbowPos);
+    const forearmLen = handPos.distanceTo(elbowPos);
+    diag.hand = handPos.toArray().map(v => +v.toFixed(3));
+    diag.forearm = +forearmLen.toFixed(4);
 
-    // normalize: hand at pivot origin, forearm axis aligned to ARM_DIR, uniform scale
-    const s=HAND_SCALE*0.12/forearm;
-    const holder=new THREE.Group();
-    holder.scale.setScalar(s);
-    root.position.copy(hp).negate();
+    // center model on right hand bone
+    root.position.copy(handPos).negate();
+
+    // build holder: scale + orient
+    const scale = T.SCALE * 0.12 / forearmLen;
+    const holder = new THREE.Group();
+    holder.scale.setScalar(scale);
+    holder.rotation.order = 'YXZ';
+    holder.rotation.set(T.ORIENT[0], T.ORIENT[1], T.ORIENT[2]);
     holder.add(root);
-    const cur=hp.clone().sub(ep).normalize();                 // current forearm dir
-    const want=new THREE.Vector3(...ARM_DIR).normalize();
-    const q=new THREE.Quaternion().setFromUnitVectors(cur,want);
-    holder.quaternion.premultiply(q);
-    holder.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(want,ARM_ROLL));
-    armPivot.add(holder);
+    rig.add(holder);
 
-    // forearm sleeve: the world-model glove has no arm, so fake one going off-screen
-    const sleeve=new THREE.Mesh(
-      new THREE.CylinderGeometry(0.062,0.10,0.65,20),
-      new THREE.MeshStandardMaterial({color:0x11141f,roughness:1,metalness:0}));
-    sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),want);
-    sleeve.position.copy(want).multiplyScalar(-0.38);
-    sleeve.position.x+=0.05;
-    armPivot.add(sleeve);
-
-    // knife rides the hand bone; scale so its world length = KNIFE_WORLD
-    hand.add(wrap);
-    armPivot.updateMatrixWorld(true);
-    const ws=new THREE.Vector3();hand.getWorldScale(ws);
-    diag.handWorldScale=+ws.x.toFixed(5);
-    wrap.scale.setScalar(KNIFE_WORLD/knifeNative/ws.x);
-    wrap.position.set(...KNIFE_POS);
-    wrap.rotation.set(...KNIFE_ROT);
-    ready=true;
-  },e=>{diag.error=String(e&&e.message||e);});
-
-  rig.position.set(...RIG_POS);
-
-  function resize(w,h){
-    renderer.setSize(w,h,false);
-    cam.aspect=w/h;cam.updateProjectionMatrix();
+    ready = true;
+  } catch (e) {
+    diag.error = String(e && e.message || e);
   }
-  // state: {t, swayX, swayY, bob, drop}
-  function update(st){
+
+  rig.position.set(...T.POS);
+
+  function resize(w, h) {
+    renderer.setSize(w, h, false);
+    cam.aspect = w / h;
+    cam.updateProjectionMatrix();
+  }
+
+  // state: { t, swayX, swayY, bob, drop }
+  function update(st) {
+    // position: base + subtle sway/bob/drop
     rig.position.set(
-      RIG_POS[0]+st.swayX*0.0016,
-      RIG_POS[1]-st.swayY*0.0014-st.bob*0.006-st.drop*0.004,
-      RIG_POS[2]);
-    rig.rotation.z=-st.swayX*0.0022;
-    rig.rotation.x=st.swayY*0.0016+st.drop*0.006;
-    renderer.render(scene,cam);
+      T.POS[0] + st.swayX * 0.0010,
+      T.POS[1] - st.swayY * 0.0008 - st.bob * 0.003 - st.drop * 0.002,
+      T.POS[2]
+    );
+    // rotation: only dynamic sway (base orientation is on the holder)
+    rig.rotation.set(
+      st.swayY * 0.0010 + st.drop * 0.003,
+      0,
+      -st.swayX * 0.0014
+    );
+    renderer.render(scene, cam);
   }
-  return {update,resize,diag,isReady:()=>ready};
+
+  return { update, resize, diag, isReady: () => ready };
 }
