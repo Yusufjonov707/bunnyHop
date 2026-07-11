@@ -59,8 +59,8 @@
 </div>
 
 <script src="js/three.min.js"></script>
-<script src="js/GLTFLoader.js"></script>
-<script src="js/OBJLoader.js"></script>
+<script src="js/fflate.min.js"></script>
+<script src="js/FBXLoader.js"></script>
 <script src="js/models.js"></script>
 <script src="js/viewmodel.js"></script>
 <script>
@@ -71,7 +71,7 @@ const TICK=1/128, GRAV=800, JUMP=301.993, MAXSPEED=250, ACCEL=5.5,
 const SENS=0.0022, FOV=Math.PI/2;
 
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
-// real 3D viewmodel (vice gloves + karambit) on a transparent WebGL overlay;
+// real 3D viewmodel (karambit fade + sport gloves, one rigged FBX) on a transparent WebGL overlay;
 // falls back to the old hand-drawn 2D hands if WebGL/models fail
 let VM=null;
 try{VM=initViewmodel(document.getElementById('vm'));}
